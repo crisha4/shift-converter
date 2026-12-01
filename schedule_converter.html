@@ -1,0 +1,1500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShiftFlow — Attendance Schedule Converter</title>
+
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            lavender: {
+              50: '#F8F7FC',
+              100: '#EDE9FE',
+              200: '#DDD6FE',
+              300: '#C4B5FD',
+              400: '#A78BFA',
+              500: '#8B5CF6',
+              600: '#7C3AED',
+              700: '#6D28D9',
+              800: '#5B21B6',
+              border: '#E9E5F5',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- JSZip for fast, filter-respecting XLSX XML parsing -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <!-- ExcelJS for template preservation and styled XLSX export -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+
+  <style>
+    body {
+      background-color: #F8F7FC;
+      color: #1E1B4B;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+    .card-soft {
+      background: #FFFFFF;
+      border: 1px solid #E9E5F5;
+      box-shadow: 0 2px 10px -2px rgba(124, 58, 237, 0.05), 0 1px 3px rgba(0, 0, 0, 0.02);
+    }
+    .dropzone-active {
+      border-color: #7C3AED !important;
+      background-color: #F5F3FF !important;
+    }
+    /* Subtle custom scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #F8F7FC;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #DDD6FE;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #C4B5FD;
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-lavender-200 selection:text-lavender-800">
+
+  <!-- Toast Notification Container -->
+  <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
+
+  <!-- Top Navigation Header -->
+  <header class="sticky top-0 z-30 bg-white/85 backdrop-blur-md border-b border-lavender-border">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-lavender-600 text-white flex items-center justify-center shadow-sm">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-semibold tracking-tight text-slate-900 leading-tight">ShiftFlow Converter</h1>
+          <p class="text-xs text-slate-500 hidden sm:block">Client-side Excel Schedule to Attendance Import</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 sm:gap-3">
+        <button id="btnLoadDemo" type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-lavender-800 bg-lavender-100 hover:bg-lavender-200 rounded-xl transition-colors">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          <span>Load Demo Data</span>
+        </button>
+
+        <button id="btnResetAll" type="button"
+          class="hidden inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors">
+          Reset
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+
+    <!-- Step 1 & 2: Two-Column Upload Section -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+      <!-- Card 1: Raw Schedule File(s) -->
+      <div class="card-soft rounded-2xl p-5 sm:p-6 flex flex-col justify-between">
+        <div>
+          <div class="flex items-start justify-between gap-3 mb-4">
+            <div>
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-lavender-100 text-lavender-800 mb-1.5">Step 1</span>
+              <h2 class="text-base font-semibold text-slate-900">Raw Schedule File(s)</h2>
+              <p class="text-xs text-slate-500 mt-0.5">Upload one or multiple cluster `.xlsx` schedules (SGMA, MIN, SL, etc.)</p>
+            </div>
+            <!-- Filter Toggle -->
+            <label class="inline-flex items-center gap-2 cursor-pointer select-none shrink-0 mt-1" title="When enabled, rows hidden by Excel AutoFilters are ignored">
+              <input id="toggleRespectFilters" type="checkbox" checked class="sr-only peer" />
+              <div class="relative w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-lavender-600"></div>
+              <span class="text-xs font-medium text-slate-600">Visible rows only</span>
+            </label>
+          </div>
+
+          <!-- Dropzone 1 -->
+          <div id="rawDropzone"
+            class="border-2 border-dashed border-lavender-200 hover:border-lavender-400 bg-lavender-50/60 rounded-xl p-6 text-center cursor-pointer transition-all">
+            <input id="rawFileInput" type="file" accept=".xlsx" multiple class="hidden" />
+            <div class="w-10 h-10 mx-auto mb-2.5 rounded-xl bg-white border border-lavender-border flex items-center justify-center text-lavender-600 shadow-xs">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+              </svg>
+            </div>
+            <p class="text-sm font-medium text-slate-700">Drop raw `.xlsx` schedule(s) here or <span class="text-lavender-600 underline underline-offset-2">browse</span></p>
+            <p class="text-xs text-slate-400 mt-1">Processed 100% locally in your browser — files never leave your device</p>
+          </div>
+
+          <!-- Uploaded Raw Files List -->
+          <div id="rawFilesList" class="mt-4 space-y-2.5 empty:hidden"></div>
+        </div>
+      </div>
+
+      <!-- Card 2: Import Template (Optional) -->
+      <div class="card-soft rounded-2xl p-5 sm:p-6 flex flex-col justify-between">
+        <div>
+          <div class="flex items-start justify-between gap-3 mb-4">
+            <div>
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-lavender-100 text-lavender-800 mb-1.5">Step 2 · Optional</span>
+              <h2 class="text-base font-semibold text-slate-900">Import Template (.xlsx)</h2>
+              <p class="text-xs text-slate-500 mt-0.5">Inject converted rows directly into your template while preserving all other sheets (e.g., <code class="text-lavender-800 bg-lavender-50 px-1 rounded">Reference</code>)</p>
+            </div>
+          </div>
+
+          <!-- Dropzone 2 -->
+          <div id="templateDropzone"
+            class="border-2 border-dashed border-lavender-200 hover:border-lavender-400 bg-lavender-50/60 rounded-xl p-6 text-center cursor-pointer transition-all">
+            <input id="templateFileInput" type="file" accept=".xlsx" class="hidden" />
+            <div class="w-10 h-10 mx-auto mb-2.5 rounded-xl bg-white border border-lavender-border flex items-center justify-center text-lavender-600 shadow-xs">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+              </svg>
+            </div>
+            <p class="text-sm font-medium text-slate-700">Drop your template `.xlsx` here or <span class="text-lavender-600 underline underline-offset-2">browse</span></p>
+            <p class="text-xs text-slate-400 mt-1">If omitted, a clean 6-column <code class="text-slate-500">Data</code> workbook will be generated</p>
+          </div>
+
+          <!-- Uploaded Template Info -->
+          <div id="templateFileInfo" class="mt-4 hidden">
+            <div class="p-3.5 rounded-xl bg-lavender-50/80 border border-lavender-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+                  <p id="templateFileName" class="text-sm font-medium text-slate-800 truncate"></p>
+                </div>
+                <p id="templateSheetsMeta" class="text-xs text-slate-500 mt-0.5"></p>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <label for="templateSheetSelect" class="text-xs font-medium text-slate-600">Target:</label>
+                <select id="templateSheetSelect"
+                  class="text-xs font-medium bg-white border border-lavender-200 rounded-lg px-2.5 py-1.5 text-slate-700 focus:outline-none focus:ring-2 focus:ring-lavender-400">
+                </select>
+                <button id="btnRemoveTemplate" type="button" title="Remove template"
+                  class="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-2 px-1">
+              Row 1 headers and all non-target sheets are preserved. Converted rows will be written starting at Row 2.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Collapsible Shift Code Overrides Panel -->
+    <section class="card-soft rounded-2xl overflow-hidden">
+      <button id="btnToggleOverrides" type="button"
+        class="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-lavender-50/50 transition-colors">
+        <div class="flex items-center gap-2.5">
+          <svg class="w-4 h-4 text-lavender-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+          </svg>
+          <span class="text-sm font-semibold text-slate-800">Shift Code Overrides &amp; Typo Fixes</span>
+          <span id="overrideCountBadge" class="text-xs font-medium px-2 py-0.5 rounded-full bg-lavender-100 text-lavender-800">4 rules</span>
+        </div>
+        <svg id="overridesChevron" class="w-4 h-4 text-slate-400 transition-transform duration-200" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+        </svg>
+      </button>
+
+      <div id="overridesPanel" class="hidden border-t border-lavender-border px-5 py-4 bg-lavender-50/30">
+        <p class="text-xs text-slate-500 mb-3">
+          Map parsed 24-hour shift codes to your Reference sheet codes or fix common AM/PM typos. Changes automatically re-run conversion.
+        </p>
+        <div id="overridesList" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 mb-3"></div>
+        <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-lavender-border/60">
+          <input id="inputOverrideFrom" type="text" placeholder="Parsed (e.g. 08:30 - 17:30)"
+            class="text-xs bg-white border border-lavender-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-lavender-400 w-48" />
+          <span class="text-xs text-slate-400">→</span>
+          <input id="inputOverrideTo" type="text" placeholder="Target (e.g. 08:30 - 05:30)"
+            class="text-xs bg-white border border-lavender-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-lavender-400 w-48" />
+          <button id="btnAddOverride" type="button"
+            class="text-xs font-medium px-3 py-2 bg-lavender-600 hover:bg-lavender-700 text-white rounded-lg transition-colors">
+            Add Rule
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Results Dashboard (Hidden until files or demo loaded) -->
+    <section id="resultsSection" class="hidden space-y-6">
+
+      <!-- Verification / Warning Banners -->
+      <div id="alertBannerContainer" class="space-y-2 empty:hidden"></div>
+
+      <!-- KPI Summary Cards -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="card-soft rounded-2xl p-4 sm:p-5">
+          <p class="text-xs font-medium text-slate-500">Active Employees</p>
+          <p id="kpiEmployees" class="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">0</p>
+          <p id="kpiDateRange" class="text-[11px] text-slate-400 mt-1 truncate">—</p>
+        </div>
+
+        <div class="card-soft rounded-2xl p-4 sm:p-5">
+          <p class="text-xs font-medium text-slate-500">Generated Import Rows</p>
+          <p id="kpiRows" class="text-2xl sm:text-3xl font-bold text-lavender-700 mt-1">0</p>
+          <p class="text-[11px] text-slate-400 mt-1">Compressed non-overlapping blocks</p>
+        </div>
+
+        <div class="card-soft rounded-2xl p-4 sm:p-5">
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-xs font-medium text-slate-500">Employee-Days Verified</p>
+            <span id="kpiVerifyBadge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+              100% Verified
+            </span>
+          </div>
+          <p id="kpiDays" class="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">0</p>
+          <p id="kpiVerifyDetail" class="text-[11px] text-emerald-600 mt-1">Zero overlaps · Exact match</p>
+        </div>
+
+        <div class="card-soft rounded-2xl p-4 sm:p-5">
+          <p class="text-xs font-medium text-slate-500">Skipped Rows</p>
+          <p id="kpiSkipped" class="text-2xl sm:text-3xl font-bold text-amber-600 mt-1">0</p>
+          <p class="text-[11px] text-slate-400 mt-1">Blank / Resigned / No schedule</p>
+        </div>
+      </div>
+
+      <!-- Export Action Bar -->
+      <div class="card-soft rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gradient-to-r from-white to-lavender-50/70">
+        <div class="flex items-center gap-3 flex-1 min-w-0">
+          <label for="exportFileName" class="text-xs font-semibold text-slate-600 shrink-0">Output Filename:</label>
+          <input id="exportFileName" type="text" value="Attendance_Import_Output.xlsx"
+            class="w-full max-w-md text-sm bg-white border border-lavender-200 rounded-xl px-3.5 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-lavender-400" />
+        </div>
+        <button id="btnExportExcel" type="button"
+          class="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-lavender-600 hover:bg-lavender-700 active:scale-[0.99] text-white text-sm font-semibold rounded-xl shadow-sm transition-all shrink-0">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+          </svg>
+          <span id="exportBtnLabel">Export to Excel (.xlsx)</span>
+        </button>
+      </div>
+
+      <!-- Tabbed Data Explorer -->
+      <div class="card-soft rounded-2xl overflow-hidden">
+        <!-- Tab Header + Search -->
+        <div class="px-4 sm:px-6 pt-4 pb-3 border-b border-lavender-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex items-center gap-1 bg-lavender-50 p-1 rounded-xl w-fit">
+            <button data-tab="preview" class="tab-btn px-3.5 py-1.5 text-xs sm:text-sm font-medium rounded-lg transition-colors bg-white text-lavender-800 shadow-xs">
+              Import Preview
+            </button>
+            <button data-tab="skipped" class="tab-btn px-3.5 py-1.5 text-xs sm:text-sm font-medium rounded-lg transition-colors text-slate-600 hover:text-slate-900">
+              Skipped Rows <span id="tabSkippedCount" class="ml-1 text-[11px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800">0</span>
+            </button>
+            <button data-tab="summary" class="tab-btn px-3.5 py-1.5 text-xs sm:text-sm font-medium rounded-lg transition-colors text-slate-600 hover:text-slate-900">
+              Shift Summary
+            </button>
+          </div>
+
+          <div id="searchWrapper" class="relative w-full sm:w-64">
+            <svg class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+            </svg>
+            <input id="tableSearch" type="text" placeholder="Search ID, shift, days..."
+              class="w-full pl-9 pr-3 py-1.5 text-xs sm:text-sm bg-lavender-50/70 border border-lavender-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-lavender-400 focus:bg-white transition-colors" />
+          </div>
+        </div>
+
+        <!-- Tab 1: Import Preview Table -->
+        <div id="tab-preview" class="tab-panel overflow-x-auto max-h-[480px] overflow-y-auto">
+          <table class="w-full text-left border-collapse">
+            <thead class="sticky top-0 bg-lavender-50/95 backdrop-blur-xs border-b border-lavender-border text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <tr>
+                <th class="py-3 px-4">employee_number*</th>
+                <th class="py-3 px-4">shift_time_code*</th>
+                <th class="py-3 px-4">effective_from*</th>
+                <th class="py-3 px-4">effective_until</th>
+                <th class="py-3 px-4">work_days</th>
+                <th class="py-3 px-4">default_work_type</th>
+              </tr>
+            </thead>
+            <tbody id="previewTableBody" class="divide-y divide-lavender-border/60 text-xs sm:text-sm text-slate-700"></tbody>
+          </table>
+        </div>
+
+        <!-- Tab 2: Skipped Rows Table -->
+        <div id="tab-skipped" class="tab-panel hidden overflow-x-auto max-h-[480px] overflow-y-auto">
+          <table class="w-full text-left border-collapse">
+            <thead class="sticky top-0 bg-amber-50/80 border-b border-amber-200/60 text-[11px] font-semibold uppercase tracking-wider text-amber-800">
+              <tr>
+                <th class="py-3 px-4">Employee ID</th>
+                <th class="py-3 px-4">Name</th>
+                <th class="py-3 px-4">Source File / Sheet</th>
+                <th class="py-3 px-4">Reason / Remarks</th>
+              </tr>
+            </thead>
+            <tbody id="skippedTableBody" class="divide-y divide-lavender-border/60 text-xs sm:text-sm text-slate-700"></tbody>
+          </table>
+        </div>
+
+        <!-- Tab 3: Shift Summary -->
+        <div id="tab-summary" class="tab-panel hidden p-5">
+          <div id="shiftSummaryGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    /**
+     * ============================================================================
+     * SHIFTFLOW CONVERTER — CLIENT-SIDE APPLICATION LOGIC
+     * ============================================================================
+     */
+
+    const DOW_NAMES = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+    const DOW_ORDER = { Su: 0, Mo: 1, Tu: 2, We: 3, Th: 4, Fr: 5, Sa: 6 };
+    const PREFERRED_SHEETS = ['SGMA', 'SL', 'MIN', 'TRAINING_SL'];
+
+    // Application State
+    const state = {
+      rawFiles: [],       // { id, name, sheets: [{name, headers, allRows, visRows}], selectedSheet }
+      template: null,     // { name, arrayBuffer, sheetNames, targetSheet }
+      respectFilters: true,
+      overrides: {
+        '08:30 - 17:30': '08:30 - 05:30',
+        '08:15 - 17:15': '08:15 - 05:15',
+        '00:00 - 21:00': '12:00 - 21:00',
+        '00:30 - 21:30': '12:30 - 21:30',
+      },
+      results: null,      // { importRows, skippedRows, verification, shiftSummary, minDate, maxDate }
+      activeTab: 'preview',
+      searchQuery: '',
+    };
+
+    // --- DOM ELEMENTS ---
+    const el = {
+      rawDropzone: document.getElementById('rawDropzone'),
+      rawFileInput: document.getElementById('rawFileInput'),
+      rawFilesList: document.getElementById('rawFilesList'),
+      toggleRespectFilters: document.getElementById('toggleRespectFilters'),
+
+      templateDropzone: document.getElementById('templateDropzone'),
+      templateFileInput: document.getElementById('templateFileInput'),
+      templateFileInfo: document.getElementById('templateFileInfo'),
+      templateFileName: document.getElementById('templateFileName'),
+      templateSheetsMeta: document.getElementById('templateSheetsMeta'),
+      templateSheetSelect: document.getElementById('templateSheetSelect'),
+      btnRemoveTemplate: document.getElementById('btnRemoveTemplate'),
+
+      btnToggleOverrides: document.getElementById('btnToggleOverrides'),
+      overridesPanel: document.getElementById('overridesPanel'),
+      overridesChevron: document.getElementById('overridesChevron'),
+      overridesList: document.getElementById('overridesList'),
+      overrideCountBadge: document.getElementById('overrideCountBadge'),
+      inputOverrideFrom: document.getElementById('inputOverrideFrom'),
+      inputOverrideTo: document.getElementById('inputOverrideTo'),
+      btnAddOverride: document.getElementById('btnAddOverride'),
+
+      resultsSection: document.getElementById('resultsSection'),
+      alertBannerContainer: document.getElementById('alertBannerContainer'),
+      kpiEmployees: document.getElementById('kpiEmployees'),
+      kpiDateRange: document.getElementById('kpiDateRange'),
+      kpiRows: document.getElementById('kpiRows'),
+      kpiDays: document.getElementById('kpiDays'),
+      kpiVerifyBadge: document.getElementById('kpiVerifyBadge'),
+      kpiVerifyDetail: document.getElementById('kpiVerifyDetail'),
+      kpiSkipped: document.getElementById('kpiSkipped'),
+      tabSkippedCount: document.getElementById('tabSkippedCount'),
+
+      exportFileName: document.getElementById('exportFileName'),
+      btnExportExcel: document.getElementById('btnExportExcel'),
+      exportBtnLabel: document.getElementById('exportBtnLabel'),
+
+      tableSearch: document.getElementById('tableSearch'),
+      searchWrapper: document.getElementById('searchWrapper'),
+      previewTableBody: document.getElementById('previewTableBody'),
+      skippedTableBody: document.getElementById('skippedTableBody'),
+      shiftSummaryGrid: document.getElementById('shiftSummaryGrid'),
+
+      btnLoadDemo: document.getElementById('btnLoadDemo'),
+      btnResetAll: document.getElementById('btnResetAll'),
+      toastContainer: document.getElementById('toastContainer'),
+    };
+
+    // --- TOAST NOTIFICATIONS (Replaces alert) ---
+    function showToast(message, type = 'info') {
+      const colors = {
+        info: 'bg-slate-900 text-white',
+        success: 'bg-emerald-600 text-white',
+        warning: 'bg-amber-500 text-white',
+        error: 'bg-rose-600 text-white',
+      };
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto px-4 py-3 rounded-xl shadow-lg text-xs sm:text-sm font-medium flex items-center justify-between gap-3 transition-all duration-300 translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+      toast.innerHTML = `<span>${escapeHtml(message)}</span>`;
+      el.toastContainer.appendChild(toast);
+
+      requestAnimationFrame(() => {
+        toast.classList.remove('translate-y-2', 'opacity-0');
+      });
+      setTimeout(() => {
+        toast.classList.add('opacity-0', '-translate-y-1');
+        setTimeout(() => toast.remove(), 300);
+      }, 3600);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    // --- EXCEL COLUMN & DATE HELPERS ---
+    function colToIdx(colStr) {
+      let idx = 0;
+      for (let i = 0; i < colStr.length; i++) {
+        idx = idx * 26 + (colStr.charCodeAt(i) - 64);
+      }
+      return idx;
+    }
+
+    /**
+     * Converts Excel serial date or date string into a UTC Date object (midnight UTC).
+     * Returns null if not a valid date.
+     */
+    function parseHeaderDate(val) {
+      if (val === null || val === undefined) return null;
+      const s = String(val).trim();
+      if (!s) return null;
+
+      // Check Excel numeric serial date (e.g. 46000 = 2025/2026)
+      if (/^\d{5}(\.\d+)?$/.test(s)) {
+        const serial = Math.floor(parseFloat(s));
+        if (serial >= 40000 && serial <= 60000) {
+          // Excel epoch: Dec 30, 1899
+          const ms = Date.UTC(1899, 11, 30) + serial * 86400000;
+          return new Date(ms);
+        }
+      }
+
+      // Avoid treating plain numbers or short codes as dates
+      if (/^\d+$/.test(s) || s.length < 6) return null;
+
+      // Try standard JS Date parsing
+      const cleaned = s.replace(/^[A-Za-z]+,\s*/, ''); // Strip leading weekday e.g. "Tuesday, "
+      const parsed = Date.parse(cleaned);
+      if (!isNaN(parsed)) {
+        const d = new Date(parsed);
+        const year = d.getFullYear();
+        if (year >= 2020 && year <= 2035) {
+          return new Date(Date.UTC(year, d.getMonth(), d.getDate()));
+        }
+      }
+      return null;
+    }
+
+    function formatDateYMD(utcDate) {
+      const y = utcDate.getUTCFullYear();
+      const m = String(utcDate.getUTCMonth() + 1).padStart(2, '0');
+      const d = String(utcDate.getUTCDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function getDowCode(utcDate) {
+      return DOW_NAMES[utcDate.getUTCDay()];
+    }
+
+    // --- SHIFT TIME PARSER ---
+    function parseSingleTime(part) {
+      let p = part.trim().toLowerCase().replace(/\./g, '');
+      // Handle "nn" -> "pm" (e.g. 12nn, 12:00nn)
+      p = p.replace(/(\d)\s*nn\b/g, '$1pm').replace(/\bnn\b/g, 'pm');
+
+      const m = p.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/);
+      if (!m) return null;
+
+      let hour = parseInt(m[1], 10);
+      const min = m[2] ? parseInt(m[2], 10) : 0;
+      let ampm = m[3];
+
+      if (ampm) {
+        if (ampm === 'am') {
+          if (hour === 12) hour = 0;
+        } else if (ampm === 'pm') {
+          if (hour < 12) hour += 12;
+        }
+      } else {
+        // Already 24-hour or ambiguous; keep as-is
+      }
+
+      if (hour < 0 || hour > 23 || min < 0 || min > 59) return null;
+      return `${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+    }
+
+    function parseShiftValue(rawVal) {
+      if (rawVal === null || rawVal === undefined) return null;
+      const s = String(rawVal).trim();
+      if (!s) return null;
+
+      const up = s.toUpperCase();
+      if (up === 'NAN' || up === 'NOD' || up === '-' || up === 'N/A') return null;
+      if (
+        up.includes('REST') ||
+        up === 'DAY OFF' ||
+        up === 'OFF' ||
+        up === 'HOLIDAY' ||
+        up === 'LEAVE' ||
+        up === 'VL' ||
+        up === 'SL'
+      ) {
+        return 'REST';
+      }
+
+      // Normalize separators ("to", "–", "—") to "-"
+      const normalized = s
+        .replace(/\s+to\s+/gi, '-')
+        .replace(/[–—]/g, '-');
+
+      const parts = normalized.split('-').map(p => p.trim()).filter(Boolean);
+      if (parts.length === 2) {
+        let [p1, p2] = parts;
+        // If start time has no am/pm but end time does, infer am/pm for start
+        if (!/(am|pm|nn)$/i.test(p1) && /(am|pm|nn)$/i.test(p2)) {
+          const h1 = parseInt(p1.split(':')[0], 10);
+          p1 += (h1 === 12 ? 'pm' : 'am');
+        }
+        const t1 = parseSingleTime(p1);
+        const t2 = parseSingleTime(p2);
+        if (t1 && t2) {
+          const code = `${t1} - ${t2}`;
+          return state.overrides[code] || code;
+        }
+      }
+
+      return state.overrides[s] || s;
+    }
+
+    // --- JSZIP XML PARSER FOR RAW .XLSX ---
+    async function parseRawXlsxWithJSZip(arrayBuffer) {
+      const zip = await JSZip.loadAsync(arrayBuffer);
+      const parser = new DOMParser();
+
+      const wbXmlText = await zip.file('xl/workbook.xml')?.async('string');
+      const relsXmlText = await zip.file('xl/_rels/workbook.xml.rels')?.async('string');
+      if (!wbXmlText || !relsXmlText) {
+        throw new Error('Invalid .xlsx structure: missing workbook.xml or relationships.');
+      }
+
+      const wbDoc = parser.parseFromString(wbXmlText, 'application/xml');
+      const relsDoc = parser.parseFromString(relsXmlText, 'application/xml');
+
+      // Map relationship ID -> target path
+      const ridToTarget = {};
+      relsDoc.querySelectorAll('Relationship').forEach(rel => {
+        ridToTarget[rel.getAttribute('Id')] = rel.getAttribute('Target');
+      });
+
+      // Parse sharedStrings.xml if present
+      const sharedStrings = [];
+      const ssFile = zip.file('xl/sharedStrings.xml');
+      if (ssFile) {
+        const ssText = await ssFile.async('string');
+        const ssDoc = parser.parseFromString(ssText, 'application/xml');
+        const sis = ssDoc.getElementsByTagName('si');
+        for (let i = 0; i < sis.length; i++) {
+          const tNodes = sis[i].getElementsByTagName('t');
+          let text = '';
+          for (let j = 0; j < tNodes.length; j++) {
+            text += tNodes[j].textContent || '';
+          }
+          sharedStrings.push(text);
+        }
+      }
+
+      // Iterate all sheets
+      const sheets = [];
+      const sheetNodes = wbDoc.getElementsByTagName('sheet');
+      for (let i = 0; i < sheetNodes.length; i++) {
+        const sNode = sheetNodes[i];
+        const name = sNode.getAttribute('name');
+        const rid = sNode.getAttribute('r:id') || sNode.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+        let target = ridToTarget[rid];
+        if (!target) continue;
+        if (!target.startsWith('xl/')) {
+          target = 'xl/' + target.replace(/^\/+/, '');
+        }
+
+        const wsFile = zip.file(target);
+        if (!wsFile) continue;
+
+        const wsText = await wsFile.async('string');
+        const wsDoc = parser.parseFromString(wsText, 'application/xml');
+        const rowNodes = wsDoc.getElementsByTagName('row');
+
+        let headers = {};
+        const allRows = [];
+        const visRows = [];
+
+        for (let r = 0; r < rowNodes.length; r++) {
+          const rowEl = rowNodes[r];
+          const rNum = parseInt(rowEl.getAttribute('r'), 10);
+          const hiddenAttr = rowEl.getAttribute('hidden');
+          const isHidden = hiddenAttr === '1' || hiddenAttr === 'true';
+
+          const rowVals = {};
+          const cellNodes = rowEl.getElementsByTagName('c');
+          for (let c = 0; c < cellNodes.length; c++) {
+            const cEl = cellNodes[c];
+            const ref = cEl.getAttribute('r') || '';
+            const colMatch = ref.match(/^([A-Z]+)/);
+            if (!colMatch) continue;
+            const cIdx = colToIdx(colMatch[1]);
+            const t = cEl.getAttribute('t');
+
+            let val = null;
+            if (t === 's') {
+              const vNode = cEl.getElementsByTagName('v')[0];
+              if (vNode && vNode.textContent !== '') {
+                val = sharedStrings[parseInt(vNode.textContent, 10)];
+              }
+            } else if (t === 'inlineStr') {
+              const tNodes = cEl.getElementsByTagName('t');
+              let txt = '';
+              for (let k = 0; k < tNodes.length; k++) txt += tNodes[k].textContent || '';
+              val = txt;
+            } else {
+              const vNode = cEl.getElementsByTagName('v')[0];
+              if (vNode && vNode.textContent !== '') {
+                val = vNode.textContent;
+              }
+            }
+
+            if (val !== null && String(val).trim() !== '') {
+              rowVals[cIdx] = String(val).trim();
+            }
+          }
+
+          if (rNum === 1) {
+            headers = rowVals;
+          } else if (Object.keys(rowVals).length > 0) {
+            const entry = { rowNum: rNum, vals: rowVals, isHidden };
+            allRows.push(entry);
+            if (!isHidden) visRows.push(entry);
+          }
+        }
+
+        // Count how many date headers this sheet has
+        const dateHeaderCount = Object.values(headers).filter(v => parseHeaderDate(v) !== null).length;
+
+        sheets.push({
+          name,
+          headers,
+          allRows,
+          visRows,
+          dateHeaderCount,
+        });
+      }
+
+      return sheets;
+    }
+
+    function autoSelectBestSheet(sheets) {
+      if (!sheets.length) return '';
+      // Score sheets: must have date headers + visible rows; prefer known schedule sheet names
+      let best = sheets[0].name;
+      let bestScore = -1;
+
+      for (const s of sheets) {
+        if (s.dateHeaderCount === 0) continue;
+        let score = s.visRows.length > 0 ? 100 : 10;
+        if (PREFERRED_SHEETS.includes(s.name.toUpperCase())) score += 50;
+        // Prefer filtered sheets (where visRows < allRows and visRows > 0)
+        if (s.visRows.length > 0 && s.visRows.length < s.allRows.length) score += 40;
+        if (score > bestScore) {
+          bestScore = score;
+          best = s.name;
+        }
+      }
+      return best;
+    }
+
+    // --- BLOCK COMPRESSION ALGORITHM ---
+    function compressToBlocks(records) {
+      const blocks = [];
+      let current = null;
+
+      for (const item of records) {
+        const { date, dow, shift } = item;
+        if (current === null) {
+          if (shift === 'REST') {
+            current = { start: date, end: date, shift: null, workDows: new Set(), restDows: new Set([dow]) };
+          } else {
+            current = { start: date, end: date, shift, workDows: new Set([dow]), restDows: new Set() };
+          }
+        } else {
+          if (shift === 'REST') {
+            if (current.workDows.has(dow)) {
+              blocks.push(current);
+              current = { start: date, end: date, shift: null, workDows: new Set(), restDows: new Set([dow]) };
+            } else {
+              current.restDows.add(dow);
+              current.end = date;
+            }
+          } else {
+            if (current.shift === null) {
+              current.shift = shift;
+            }
+            if (shift !== current.shift || current.restDows.has(dow)) {
+              blocks.push(current);
+              current = { start: date, end: date, shift, workDows: new Set([dow]), restDows: new Set() };
+            } else {
+              current.workDows.add(dow);
+              current.end = date;
+            }
+          }
+        }
+      }
+      if (current) blocks.push(current);
+      return blocks;
+    }
+
+    // --- MAIN CONVERSION & VERIFICATION PIPELINE ---
+    function runConversion() {
+      if (state.rawFiles.length === 0) {
+        state.results = null;
+        el.resultsSection.classList.add('hidden');
+        el.btnResetAll.classList.add('hidden');
+        return;
+      }
+
+      el.btnResetAll.classList.remove('hidden');
+
+      const importRows = [];
+      const skippedRows = [];
+      const expectedByEmp = {};      // empId -> { 'YYYY-MM-DD': shiftOrRest }
+      const empDatesMap = {};        // empId -> [utcDate, ...]
+      const seenEmpSources = {};     // empId -> sourceFileName
+      const duplicateIds = new Set();
+      let globalMinDate = null;
+      let globalMaxDate = null;
+
+      for (const fileObj of state.rawFiles) {
+        const sheet = fileObj.sheets.find(s => s.name === fileObj.selectedSheet);
+        if (!sheet) continue;
+
+        // Detect date columns in Row 1
+        const rawDateCols = [];
+        for (const [ciStr, hv] of Object.entries(sheet.headers)) {
+          const dt = parseHeaderDate(hv);
+          if (dt) rawDateCols.push({ ci: parseInt(ciStr, 10), dt });
+        }
+
+        if (rawDateCols.length === 0) continue;
+
+        // Determine dominant year to filter out dragged future-year remarks columns (e.g., 2027/2028)
+        const yearCounts = {};
+        for (const { dt } of rawDateCols) {
+          const y = dt.getUTCFullYear();
+          yearCounts[y] = (yearCounts[y] || 0) + 1;
+        }
+        const dominantYear = parseInt(
+          Object.entries(yearCounts).sort((a, b) => b[1] - a[1])[0][0],
+          10
+        );
+        const dateCols = rawDateCols
+          .filter(d => d.dt.getUTCFullYear() === dominantYear)
+          .sort((a, b) => a.dt - b.dt);
+
+        const rowsToProcess = state.respectFilters ? sheet.visRows : sheet.allRows;
+
+        // Detect name & remarks columns if present
+        let nameColIdx = 2;
+        let remarksColIdx = null;
+        for (const [ciStr, hv] of Object.entries(sheet.headers)) {
+          const up = hv.toUpperCase();
+          if (up.includes('NAME') && !up.includes('SUPERVISOR')) nameColIdx = parseInt(ciStr, 10);
+          if (up.includes('REMARK') || up.includes('STATUS')) remarksColIdx = parseInt(ciStr, 10);
+        }
+
+        for (const rowObj of rowsToProcess) {
+          const rv = rowObj.vals;
+          const rawId = rv[1];
+          if (!rawId) continue;
+
+          const empId = rawId.trim().toUpperCase();
+          const empName = rv[nameColIdx] || '—';
+          const remarks = remarksColIdx ? (rv[remarksColIdx] || '') : '';
+
+          const rawParsed = dateCols.map(({ ci, dt }) => ({
+            dt,
+            parsed: parseShiftValue(rv[ci]),
+          }));
+
+          const firstIdx = rawParsed.findIndex(x => x.parsed !== null);
+          if (firstIdx === -1) {
+            skippedRows.push({
+              empId,
+              name: empName,
+              source: `${fileObj.name} (${sheet.name})`,
+              reason: remarks || 'No schedule data in date columns',
+            });
+            continue;
+          }
+
+          if (seenEmpSources[empId]) {
+            duplicateIds.add(empId);
+          } else {
+            seenEmpSources[empId] = fileObj.name;
+          }
+
+          const records = rawParsed.slice(firstIdx).map(({ dt, parsed }) => ({
+            date: dt,
+            dow: getDowCode(dt),
+            shift: parsed || 'REST',
+          }));
+
+          // Track global date bounds
+          for (const r of records) {
+            if (!globalMinDate || r.date < globalMinDate) globalMinDate = r.date;
+            if (!globalMaxDate || r.date > globalMaxDate) globalMaxDate = r.date;
+          }
+
+          expectedByEmp[empId] = {};
+          empDatesMap[empId] = records.map(r => r.date);
+          for (const r of records) {
+            expectedByEmp[empId][formatDateYMD(r.date)] = r.shift;
+          }
+
+          const blocks = compressToBlocks(records);
+          for (const b of blocks) {
+            if (b.shift !== null && b.workDows.size > 0) {
+              const sortedDows = Array.from(b.workDows).sort((a, b) => DOW_ORDER[a] - DOW_ORDER[b]);
+              importRows.push({
+                'employee_number*': empId,
+                'shift_time_code*': b.shift,
+                'effective_from*': formatDateYMD(b.start),
+                'effective_until': formatDateYMD(b.end),
+                'work_days': sortedDows.join(','),
+                'default_work_type': '',
+              });
+            }
+          }
+        }
+      }
+
+      // --- DAY-BY-DAY SELF-VERIFICATION ENGINE ---
+      const actualByEmp = {};
+      for (const eid of Object.keys(expectedByEmp)) actualByEmp[eid] = {};
+
+      let overlaps = 0;
+      let mismatches = 0;
+      let totalDays = 0;
+
+      for (const row of importRows) {
+        const eid = row['employee_number*'];
+        const code = row['shift_time_code*'];
+        const dFrom = row['effective_from*'];
+        const dUntil = row['effective_until'];
+        const wdays = new Set(row['work_days'].split(','));
+
+        const dates = empDatesMap[eid] || [];
+        for (const dt of dates) {
+          const ds = formatDateYMD(dt);
+          if (ds >= dFrom && ds <= dUntil) {
+            if (actualByEmp[eid][ds] !== undefined) {
+              overlaps++;
+            }
+            actualByEmp[eid][ds] = wdays.has(getDowCode(dt)) ? code : 'REST';
+          }
+        }
+      }
+
+      for (const [eid, expDays] of Object.entries(expectedByEmp)) {
+        for (const [ds, expVal] of Object.entries(expDays)) {
+          totalDays++;
+          const actVal = actualByEmp[eid]?.[ds] ?? 'REST';
+          if (actVal !== expVal) mismatches++;
+        }
+      }
+
+      // Shift Summary
+      const shiftSummary = {};
+      for (const row of importRows) {
+        const code = row['shift_time_code*'];
+        shiftSummary[code] = (shiftSummary[code] || 0) + 1;
+      }
+
+      state.results = {
+        activeEmployees: Object.keys(expectedByEmp).length,
+        importRows,
+        skippedRows,
+        shiftSummary,
+        minDate: globalMinDate ? formatDateYMD(globalMinDate) : null,
+        maxDate: globalMaxDate ? formatDateYMD(globalMaxDate) : null,
+        verification: {
+          passed: overlaps === 0 && mismatches === 0,
+          totalDays,
+          overlaps,
+          mismatches,
+          duplicates: Array.from(duplicateIds),
+        },
+      };
+
+      renderResults();
+    }
+
+    // --- UI RENDERING ---
+    function renderRawFilesList() {
+      el.rawFilesList.innerHTML = '';
+      for (const fileObj of state.rawFiles) {
+        const selectedSheetObj = fileObj.sheets.find(s => s.name === fileObj.selectedSheet);
+        const rowCount = selectedSheetObj
+          ? (state.respectFilters ? selectedSheetObj.visRows.length : selectedSheetObj.allRows.length)
+          : 0;
+
+        const card = document.createElement('div');
+        card.className = 'p-3 rounded-xl bg-lavender-50/70 border border-lavender-border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5';
+
+        const optionsHtml = fileObj.sheets
+          .map(s => `<option value="${escapeHtml(s.name)}" ${s.name === fileObj.selectedSheet ? 'selected' : ''}>${escapeHtml(s.name)} (${state.respectFilters ? s.visRows.length : s.allRows.length} rows)</option>`)
+          .join('');
+
+        card.innerHTML = `
+          <div class="min-w-0">
+            <p class="text-xs sm:text-sm font-medium text-slate-800 truncate">${escapeHtml(fileObj.name)}</p>
+            <p class="text-[11px] text-slate-500">${fileObj.sheets.length} sheet(s) · ${rowCount} ${state.respectFilters ? 'visible' : 'total'} row(s)</p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <select data-file-id="${fileObj.id}" class="sheet-select text-xs font-medium bg-white border border-lavender-200 rounded-lg px-2.5 py-1.5 text-slate-700 focus:outline-none focus:ring-2 focus:ring-lavender-400">
+              ${optionsHtml}
+            </select>
+            <button data-remove-id="${fileObj.id}" type="button" title="Remove file"
+              class="remove-raw-btn p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+        `;
+        el.rawFilesList.appendChild(card);
+      }
+
+      // Bind dynamic listeners
+      el.rawFilesList.querySelectorAll('.sheet-select').forEach(sel => {
+        sel.addEventListener('change', (e) => {
+          const f = state.rawFiles.find(x => x.id === e.target.dataset.fileId);
+          if (f) {
+            f.selectedSheet = e.target.value;
+            renderRawFilesList();
+            runConversion();
+          }
+        });
+      });
+
+      el.rawFilesList.querySelectorAll('.remove-raw-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          const id = e.currentTarget.dataset.removeId;
+          state.rawFiles = state.rawFiles.filter(x => x.id !== id);
+          renderRawFilesList();
+          runConversion();
+        });
+      });
+    }
+
+    function renderOverrides() {
+      const entries = Object.entries(state.overrides);
+      el.overrideCountBadge.textContent = `${entries.length} rule${entries.length === 1 ? '' : 's'}`;
+      el.overridesList.innerHTML = entries.map(([from, to]) => `
+        <div class="flex items-center justify-between gap-2 px-3 py-2 bg-white border border-lavender-border rounded-xl text-xs">
+          <div class="truncate">
+            <span class="font-mono text-slate-500">${escapeHtml(from)}</span>
+            <span class="text-lavender-400 mx-1">→</span>
+            <span class="font-mono font-semibold text-lavender-800">${escapeHtml(to)}</span>
+          </div>
+          <button data-del-override="${escapeHtml(from)}" type="button" class="text-slate-400 hover:text-rose-600 shrink-0">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+      `).join('');
+
+      el.overridesList.querySelectorAll('[data-del-override]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          delete state.overrides[btn.dataset.delOverride];
+          renderOverrides();
+          runConversion();
+        });
+      });
+    }
+
+    function renderResults() {
+      const r = state.results;
+      if (!r) return;
+
+      el.resultsSection.classList.remove('hidden');
+
+      // KPIs
+      el.kpiEmployees.textContent = r.activeEmployees.toLocaleString();
+      el.kpiDateRange.textContent = r.minDate && r.maxDate ? `${r.minDate} to ${r.maxDate}` : '—';
+      el.kpiRows.textContent = r.importRows.length.toLocaleString();
+      el.kpiDays.textContent = r.verification.totalDays.toLocaleString();
+      el.kpiSkipped.textContent = r.skippedRows.length.toLocaleString();
+      el.tabSkippedCount.textContent = r.skippedRows.length;
+
+      // Verification Badge
+      if (r.verification.passed) {
+        el.kpiVerifyBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200';
+        el.kpiVerifyBadge.textContent = '100% Verified';
+        el.kpiVerifyDetail.className = 'text-[11px] text-emerald-600 mt-1';
+        el.kpiVerifyDetail.textContent = 'Zero overlaps · Exact match';
+      } else {
+        el.kpiVerifyBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200';
+        el.kpiVerifyBadge.textContent = 'Check Issues';
+        el.kpiVerifyDetail.className = 'text-[11px] text-rose-600 mt-1';
+        el.kpiVerifyDetail.textContent = `${r.verification.overlaps} overlaps · ${r.verification.mismatches} mismatches`;
+      }
+
+      // Banners for duplicates or verification errors
+      el.alertBannerContainer.innerHTML = '';
+      if (r.verification.duplicates.length > 0) {
+        const div = document.createElement('div');
+        div.className = 'p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs sm:text-sm flex items-start gap-2.5';
+        div.innerHTML = `
+          <svg class="w-4 h-4 text-amber-600 shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+          </svg>
+          <div><strong>Duplicate Employee IDs detected across files:</strong> ${escapeHtml(r.verification.duplicates.join(', '))}. Please verify if these should be consolidated.</div>
+        `;
+        el.alertBannerContainer.appendChild(div);
+      }
+
+      // Update default export filename
+      if (state.template) {
+        el.exportFileName.value = `Populated_${state.template.name}`;
+        el.exportBtnLabel.textContent = 'Export into Template (.xlsx)';
+      } else {
+        el.exportBtnLabel.textContent = 'Export to Excel (.xlsx)';
+      }
+
+      renderTables();
+    }
+
+    function renderTables() {
+      const r = state.results;
+      if (!r) return;
+      const q = state.searchQuery.trim().toLowerCase();
+
+      // 1. Import Preview Table
+      const filteredRows = q
+        ? r.importRows.filter(row =>
+            row['employee_number*'].toLowerCase().includes(q) ||
+            row['shift_time_code*'].toLowerCase().includes(q) ||
+            row['work_days'].toLowerCase().includes(q) ||
+            row['effective_from*'].includes(q)
+          )
+        : r.importRows;
+
+      if (filteredRows.length === 0) {
+        el.previewTableBody.innerHTML = `<tr><td colspan="6" class="py-10 text-center text-slate-400 text-sm">No matching import rows found.</td></tr>`;
+      } else {
+        el.previewTableBody.innerHTML = filteredRows.map(row => `
+          <tr class="hover:bg-lavender-50/40 transition-colors">
+            <td class="py-2.5 px-4 font-mono font-medium text-slate-900">${escapeHtml(row['employee_number*'])}</td>
+            <td class="py-2.5 px-4">
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-lg text-xs font-medium bg-lavender-100 text-lavender-800">
+                ${escapeHtml(row['shift_time_code*'])}
+              </span>
+            </td>
+            <td class="py-2.5 px-4 font-mono text-slate-600">${escapeHtml(row['effective_from*'])}</td>
+            <td class="py-2.5 px-4 font-mono text-slate-600">${escapeHtml(row['effective_until'])}</td>
+            <td class="py-2.5 px-4 font-medium text-slate-700">${escapeHtml(row['work_days'])}</td>
+            <td class="py-2.5 px-4 text-slate-400">—</td>
+          </tr>
+        `).join('');
+      }
+
+      // 2. Skipped Rows Table
+      if (r.skippedRows.length === 0) {
+        el.skippedTableBody.innerHTML = `<tr><td colspan="4" class="py-10 text-center text-slate-400 text-sm">No skipped employees. All visible rows had schedule data.</td></tr>`;
+      } else {
+        el.skippedTableBody.innerHTML = r.skippedRows.map(row => `
+          <tr class="hover:bg-amber-50/30 transition-colors">
+            <td class="py-2.5 px-4 font-mono font-medium text-slate-900">${escapeHtml(row.empId)}</td>
+            <td class="py-2.5 px-4 text-slate-700">${escapeHtml(row.name)}</td>
+            <td class="py-2.5 px-4 text-slate-500">${escapeHtml(row.source)}</td>
+            <td class="py-2.5 px-4">
+              <span class="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200/70">
+                ${escapeHtml(row.reason)}
+              </span>
+            </td>
+          </tr>
+        `).join('');
+      }
+
+      // 3. Shift Summary Grid
+      const sortedShifts = Object.entries(r.shiftSummary).sort((a, b) => b[1] - a[1]);
+      el.shiftSummaryGrid.innerHTML = sortedShifts.map(([code, count]) => `
+        <div class="p-3.5 rounded-xl bg-lavender-50/60 border border-lavender-border flex items-center justify-between">
+          <span class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold bg-white text-lavender-800 border border-lavender-200">
+            ${escapeHtml(code)}
+          </span>
+          <span class="text-sm font-semibold text-slate-800">${count} <span class="text-xs font-normal text-slate-500">row${count === 1 ? '' : 's'}</span></span>
+        </div>
+      `).join('');
+    }
+
+    // --- EXCELJS EXPORT (WITH TEMPLATE SUPPORT) ---
+    async function exportToExcel() {
+      if (!state.results || state.results.importRows.length === 0) {
+        showToast('No converted rows to export.', 'warning');
+        return;
+      }
+
+      const originalLabel = el.exportBtnLabel.textContent;
+      el.btnExportExcel.disabled = true;
+      el.exportBtnLabel.textContent = 'Generating .xlsx...';
+
+      try {
+        const wb = new ExcelJS.Workbook();
+        let ws;
+
+        if (state.template) {
+          // Load user's provided template, preserving Reference and all other sheets
+          await wb.xlsx.load(state.template.arrayBuffer);
+          ws = wb.getWorksheet(state.template.targetSheet) || wb.worksheets[0];
+
+          // Clear existing data rows below row 1 while preserving row 1 headers & styles
+          if (ws.rowCount > 1) {
+            ws.spliceRows(2, ws.rowCount - 1);
+          }
+
+          // Write converted rows starting at row 2
+          state.results.importRows.forEach((row, idx) => {
+            const r = ws.getRow(idx + 2);
+            r.getCell(1).value = row['employee_number*'];
+            r.getCell(2).value = row['shift_time_code*'];
+            r.getCell(3).value = row['effective_from*'];
+            r.getCell(4).value = row['effective_until'];
+            r.getCell(5).value = row['work_days'];
+            r.getCell(6).value = row['default_work_type'] || null;
+            r.commit();
+          });
+        } else {
+          // Generate a clean, styled standalone workbook
+          ws = wb.addWorksheet('Data');
+          ws.columns = [
+            { header: 'employee_number*', key: 'employee_number*', width: 20 },
+            { header: 'shift_time_code*', key: 'shift_time_code*', width: 20 },
+            { header: 'effective_from*', key: 'effective_from*', width: 18 },
+            { header: 'effective_until', key: 'effective_until', width: 18 },
+            { header: 'work_days', key: 'work_days', width: 24 },
+            { header: 'default_work_type', key: 'default_work_type', width: 20 },
+          ];
+
+          // Style Header Row
+          const headerRow = ws.getRow(1);
+          headerRow.height = 24;
+          headerRow.eachCell(cell => {
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF5B21B6' } };
+            cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+            cell.alignment = { vertical: 'middle', horizontal: 'left' };
+          });
+
+          // Add Data Rows
+          state.results.importRows.forEach((row, idx) => {
+            const added = ws.addRow({
+              'employee_number*': row['employee_number*'],
+              'shift_time_code*': row['shift_time_code*'],
+              'effective_from*': row['effective_from*'],
+              'effective_until': row['effective_until'],
+              'work_days': row['work_days'],
+              'default_work_type': null,
+            });
+            added.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+              cell.font = { name: 'Calibri', size: 11, color: { argb: 'FF1E1B4B' } };
+              cell.alignment = { vertical: 'middle', horizontal: (colNumber === 3 || colNumber === 4) ? 'center' : 'left' };
+              if (idx % 2 === 1) {
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8F7FC' } };
+              }
+              cell.border = {
+                top: { style: 'thin', color: { argb: 'FFE9E5F5' } },
+                bottom: { style: 'thin', color: { argb: 'FFE9E5F5' } },
+                left: { style: 'thin', color: { argb: 'FFE9E5F5' } },
+                right: { style: 'thin', color: { argb: 'FFE9E5F5' } },
+              };
+            });
+          });
+
+          ws.views = [{ state: 'frozen', ySplit: 1 }];
+          ws.autoFilter = `A1:F${ws.rowCount}`;
+        }
+
+        const buffer = await wb.xlsx.writeBuffer();
+        const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        const url = URL.createObjectURL(blob);
+
+        let filename = el.exportFileName.value.trim() || 'Attendance_Import_Output.xlsx';
+        if (!filename.toLowerCase().endsWith('.xlsx')) filename += '.xlsx';
+
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+
+        showToast(`Downloaded ${filename}`, 'success');
+      } catch (err) {
+        console.error(err);
+        showToast(`Export failed: ${err.message}`, 'error');
+      } finally {
+        el.btnExportExcel.disabled = false;
+        el.exportBtnLabel.textContent = originalLabel;
+      }
+    }
+
+    // --- FILE UPLOAD HANDLERS ---
+    async function handleRawFiles(fileList) {
+      const files = Array.from(fileList).filter(f => f.name.toLowerCase().endsWith('.xlsx'));
+      if (files.length === 0) {
+        showToast('Please upload valid .xlsx Excel files.', 'warning');
+        return;
+      }
+
+      for (const file of files) {
+        try {
+          const arrayBuffer = await file.arrayBuffer();
+          const sheets = await parseRawXlsxWithJSZip(arrayBuffer);
+          if (sheets.length === 0) {
+            showToast(`No readable sheets found in ${file.name}`, 'warning');
+            continue;
+          }
+          state.rawFiles.push({
+            id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            name: file.name,
+            sheets,
+            selectedSheet: autoSelectBestSheet(sheets),
+          });
+        } catch (err) {
+          console.error(err);
+          showToast(`Failed to parse ${file.name}: ${err.message}`, 'error');
+        }
+      }
+
+      renderRawFilesList();
+      runConversion();
+      showToast(`Loaded ${files.length} schedule file(s).`, 'success');
+    }
+
+    async function handleTemplateFile(file) {
+      if (!file || !file.name.toLowerCase().endsWith('.xlsx')) {
+        showToast('Please upload a valid .xlsx template file.', 'warning');
+        return;
+      }
+
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const wb = new ExcelJS.Workbook();
+        await wb.xlsx.load(arrayBuffer);
+        const sheetNames = wb.worksheets.map(w => w.name);
+        if (sheetNames.length === 0) throw new Error('Template has no worksheets.');
+
+        const targetSheet = sheetNames.find(n => n.toLowerCase() === 'data') || sheetNames[0];
+        state.template = {
+          name: file.name,
+          arrayBuffer,
+          sheetNames,
+          targetSheet,
+        };
+
+        el.templateFileName.textContent = file.name;
+        el.templateSheetsMeta.textContent = `Sheets: ${sheetNames.join(', ')}`;
+        el.templateSheetSelect.innerHTML = sheetNames
+          .map(n => `<option value="${escapeHtml(n)}" ${n === targetSheet ? 'selected' : ''}>${escapeHtml(n)}</option>`)
+          .join('');
+        el.templateFileInfo.classList.remove('hidden');
+
+        if (state.results) renderResults();
+        showToast(`Template "${file.name}" ready (target: ${targetSheet}).`, 'success');
+      } catch (err) {
+        console.error(err);
+        showToast(`Could not load template: ${err.message}`, 'error');
+      }
+    }
+
+    // --- DEMO DATA LOADER ---
+    function loadDemoData() {
+      const headers = { 1: 'Employee ID', 2: 'Employee Name', 3: 'Remarks' };
+      // Generate Dec 1 - Dec 14, 2026 headers
+      for (let d = 1; d <= 14; d++) {
+        headers[d + 3] = `December ${d}, 2026`;
+      }
+
+      const makeRow = (id, name, remarks, shiftsArr) => {
+        const vals = { 1: id, 2: name };
+        if (remarks) vals[3] = remarks;
+        shiftsArr.forEach((s, i) => {
+          if (s) vals[i + 4] = s;
+        });
+        return { rowNum: 2, vals, isHidden: false };
+      };
+
+      const demoRows = [
+        // Standard 10-7 with Sunday rest days
+        makeRow('ami016863', 'Juan Dela Cruz', '', [
+          '10:00 am to 7:00 pm', '10:00 am to 7:00 pm', '10:00 am to 7:00 pm', '10:00 am to 7:00 pm', '10:00 am to 7:00 pm', 'REST DAY', '10:00 am to 7:00 pm',
+          '10:00 am to 7:00 pm', '10:00 am to 7:00 pm', '10:00 am to 7:00 pm', '10:00 am to 7:00 pm', '10:00 am to 7:00 pm', 'REST DAY', '10:00 am to 7:00 pm',
+        ]),
+        // Mid-period shift change + AM/PM typo test (12:00 am to 9:00 pm -> 12:00 - 21:00)
+        makeRow('AMI025580', 'Maria Santos', '', [
+          '11:00 am to 8:00 pm', '11:00 am to 8:00 pm', 'REST DAY', '11:00 am to 8:00 pm', '11:00 am to 8:00 pm', '11:00 am to 8:00 pm', '11:00 am to 8:00 pm',
+          '12:00 am to 9:00 pm', '12:00 pm to 9:00 pm', 'REST DAY', '12:00 pm to 9:00 pm', '12:00 pm to 9:00 pm', '12:00 pm to 9:00 pm', '12:00 pm to 9:00 pm',
+        ]),
+        // Reference override test (8:30 am to 5:30 pm -> 08:30 - 05:30)
+        makeRow('Tempsec2055', 'Carlo Reyes', '', [
+          '8:30 am to 5:30 pm', '8:30 am to 5:30 pm', '8:30 am to 5:30 pm', '8:30 am to 5:30 pm', '8:30 am to 5:30 pm', 'RESTDAY', 'RESTDAY',
+          '8:30 am to 5:30 pm', '8:30 am to 5:30 pm', '8:30 am to 5:30 pm', '8:30 am to 5:30 pm', '8:30 am to 5:30 pm', 'RESTDAY', 'RESTDAY',
+        ]),
+        // Resigned employee (should be skipped)
+        makeRow('AMI105404', 'Alex Mendoza', 'Resigned Nov 2026', []),
+      ];
+
+      state.rawFiles = [{
+        id: 'demo_file',
+        name: 'DEMO_SGMA_Cluster_06_Dec2026.xlsx',
+        sheets: [{
+          name: 'SGMA',
+          headers,
+          allRows: demoRows,
+          visRows: demoRows,
+          dateHeaderCount: 14,
+        }],
+        selectedSheet: 'SGMA',
+      }];
+
+      renderRawFilesList();
+      runConversion();
+      showToast('Loaded demo schedule data.', 'info');
+    }
+
+    // --- EVENT BINDINGS ---
+    function setupDropzone(zoneEl, inputEl, onFiles) {
+      zoneEl.addEventListener('click', () => inputEl.click());
+      zoneEl.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        zoneEl.classList.add('dropzone-active');
+      });
+      zoneEl.addEventListener('dragleave', () => zoneEl.classList.remove('dropzone-active'));
+      zoneEl.addEventListener('drop', (e) => {
+        e.preventDefault();
+        zoneEl.classList.remove('dropzone-active');
+        if (e.dataTransfer.files.length) onFiles(e.dataTransfer.files);
+      });
+      inputEl.addEventListener('change', (e) => {
+        if (e.target.files.length) onFiles(e.target.files);
+        inputEl.value = '';
+      });
+    }
+
+    setupDropzone(el.rawDropzone, el.rawFileInput, handleRawFiles);
+    setupDropzone(el.templateDropzone, el.templateFileInput, (files) => handleTemplateFile(files[0]));
+
+    el.toggleRespectFilters.addEventListener('change', (e) => {
+      state.respectFilters = e.target.checked;
+      renderRawFilesList();
+      runConversion();
+    });
+
+    el.templateSheetSelect.addEventListener('change', (e) => {
+      if (state.template) state.template.targetSheet = e.target.value;
+    });
+
+    el.btnRemoveTemplate.addEventListener('click', () => {
+      state.template = null;
+      el.templateFileInfo.classList.add('hidden');
+      el.exportFileName.value = 'Attendance_Import_Output.xlsx';
+      if (state.results) renderResults();
+    });
+
+    el.btnToggleOverrides.addEventListener('click', () => {
+      el.overridesPanel.classList.toggle('hidden');
+      el.overridesChevron.classList.toggle('rotate-180');
+    });
+
+    el.btnAddOverride.addEventListener('click', () => {
+      const from = el.inputOverrideFrom.value.trim();
+      const to = el.inputOverrideTo.value.trim();
+      if (!from || !to) {
+        showToast('Enter both parsed and target shift codes.', 'warning');
+        return;
+      }
+      state.overrides[from] = to;
+      el.inputOverrideFrom.value = '';
+      el.inputOverrideTo.value = '';
+      renderOverrides();
+      runConversion();
+      showToast(`Added override: ${from} → ${to}`, 'success');
+    });
+
+    // Tabs
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.activeTab = btn.dataset.tab;
+        document.querySelectorAll('.tab-btn').forEach(b => {
+          const active = b.dataset.tab === state.activeTab;
+          b.className = active
+            ? 'tab-btn px-3.5 py-1.5 text-xs sm:text-sm font-medium rounded-lg transition-colors bg-white text-lavender-800 shadow-xs'
+            : 'tab-btn px-3.5 py-1.5 text-xs sm:text-sm font-medium rounded-lg transition-colors text-slate-600 hover:text-slate-900';
+        });
+        document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+        document.getElementById(`tab-${state.activeTab}`).classList.remove('hidden');
+        el.searchWrapper.classList.toggle('hidden', state.activeTab !== 'preview');
+      });
+    });
+
+    el.tableSearch.addEventListener('input', (e) => {
+      state.searchQuery = e.target.value;
+      renderTables();
+    });
+
+    el.btnExportExcel.addEventListener('click', exportToExcel);
+    el.btnLoadDemo.addEventListener('click', loadDemoData);
+    el.btnResetAll.addEventListener('click', () => {
+      state.rawFiles = [];
+      state.template = null;
+      state.results = null;
+      el.templateFileInfo.classList.add('hidden');
+      el.exportFileName.value = 'Attendance_Import_Output.xlsx';
+      renderRawFilesList();
+      runConversion();
+    });
+
+    // Initialize
+    renderOverrides();
+  </script>
+</body>
+</html>
