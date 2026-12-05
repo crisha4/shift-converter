@@ -58,7 +58,6 @@
       border-color: #7C3AED !important;
       background-color: #F5F3FF !important;
     }
-    /* Subtle custom scrollbar */
     ::-webkit-scrollbar {
       width: 6px;
       height: 6px;
@@ -126,7 +125,7 @@
             <div>
               <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-lavender-100 text-lavender-800 mb-1.5">Step 1</span>
               <h2 class="text-base font-semibold text-slate-900">Raw Schedule File(s)</h2>
-              <p class="text-xs text-slate-500 mt-0.5">Upload one or multiple cluster `.xlsx` schedules (SGMA, MIN, SL, etc.)</p>
+              <p class="text-xs text-slate-500 mt-0.5">Upload cluster `.xlsx` schedules or Tarkie roster exports (SGMA, MIN, SL, etc.)</p>
             </div>
             <!-- Filter Toggle -->
             <label class="inline-flex items-center gap-2 cursor-pointer select-none shrink-0 mt-1" title="When enabled, rows hidden by Excel AutoFilters are ignored">
@@ -377,7 +376,7 @@
 
     // Application State
     const state = {
-      rawFiles: [],       // { id, name, sheets: [{name, headers, allRows, visRows}], selectedSheet }
+      rawFiles: [],       // { id, name, defaultYear, sheets: [{name, headers, allRows, visRows, dateHeaderCount}], selectedSheet }
       template: null,     // { name, arrayBuffer, sheetNames, targetSheet }
       respectFilters: true,
       overrides: {
@@ -441,7 +440,7 @@
       toastContainer: document.getElementById('toastContainer'),
     };
 
-    // --- TOAST NOTIFICATIONS (Replaces alert) ---
+    // --- TOAST NOTIFICATIONS ---
     function showToast(message, type = 'info') {
       const colors = {
         info: 'bg-slate-900 text-white',
@@ -481,29 +480,38 @@
     }
 
     /**
-     * Converts Excel serial date or date string into a UTC Date object (midnight UTC).
-     * Returns null if not a valid date.
+     * Converts Excel serial date, full date string, or short Tarkie header
+     * (e.g., "Tue Dec 1") into a UTC Date object (midnight UTC).
      */
-    function parseHeaderDate(val) {
+    function parseHeaderDate(val, defaultYear = 2026) {
       if (val === null || val === undefined) return null;
       const s = String(val).trim();
       if (!s) return null;
 
-      // Check Excel numeric serial date (e.g. 46000 = 2025/2026)
+      // 1. Excel numeric serial date (e.g. 46357 = Dec 1, 2026)
       if (/^\d{5}(\.\d+)?$/.test(s)) {
         const serial = Math.floor(parseFloat(s));
         if (serial >= 40000 && serial <= 60000) {
-          // Excel epoch: Dec 30, 1899
           const ms = Date.UTC(1899, 11, 30) + serial * 86400000;
           return new Date(ms);
         }
       }
 
       // Avoid treating plain numbers or short codes as dates
-      if (/^\d+$/.test(s) || s.length < 6) return null;
+      if (/^\d+$/.test(s) || s.length < 5) return null;
 
-      // Try standard JS Date parsing
-      const cleaned = s.replace(/^[A-Za-z]+,\s*/, ''); // Strip leading weekday e.g. "Tuesday, "
+      // 2. Short Tarkie roster header without year (e.g. "Tue Dec 1", "Dec 1", "Wednesday, Dec 2")
+      const shortMatch = s.match(/^(?:[A-Za-z]{3,9},?\s+)?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2})$/i);
+      if (shortMatch) {
+        const parsedShort = Date.parse(`${shortMatch[1]} ${shortMatch[2]}, ${defaultYear}`);
+        if (!isNaN(parsedShort)) {
+          const d = new Date(parsedShort);
+          return new Date(Date.UTC(defaultYear, d.getMonth(), d.getDate()));
+        }
+      }
+
+      // 3. Standard full date string with year (e.g. "Tuesday, December 1, 2026")
+      const cleaned = s.replace(/^[A-Za-z]+,\s*/, '');
       const parsed = Date.parse(cleaned);
       if (!isNaN(parsed)) {
         const d = new Date(parsed);
@@ -529,7 +537,6 @@
     // --- SHIFT TIME PARSER ---
     function parseSingleTime(part) {
       let p = part.trim().toLowerCase().replace(/\./g, '');
-      // Handle "nn" -> "pm" (e.g. 12nn, 12:00nn)
       p = p.replace(/(\d)\s*nn\b/g, '$1pm').replace(/\bnn\b/g, 'pm');
 
       const m = p.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/);
@@ -537,7 +544,7 @@
 
       let hour = parseInt(m[1], 10);
       const min = m[2] ? parseInt(m[2], 10) : 0;
-      let ampm = m[3];
+      const ampm = m[3];
 
       if (ampm) {
         if (ampm === 'am') {
@@ -545,8 +552,6 @@
         } else if (ampm === 'pm') {
           if (hour < 12) hour += 12;
         }
-      } else {
-        // Already 24-hour or ambiguous; keep as-is
       }
 
       if (hour < 0 || hour > 23 || min < 0 || min > 59) return null;
@@ -559,7 +564,9 @@
       if (!s) return null;
 
       const up = s.toUpperCase();
-      if (up === 'NAN' || up === 'NOD' || up === '-' || up === 'N/A') return null;
+      if (up === 'NAN' || up === 'NOD' || up === '-' || up === 'N/A' || up.includes('RESIGNED')) {
+        return null;
+      }
       if (
         up.includes('REST') ||
         up === 'DAY OFF' ||
@@ -572,7 +579,16 @@
         return 'REST';
       }
 
-      // Normalize separators ("to", "–", "—") to "-"
+      // Tarkie roster format: "Regular 11:00 - 20:00 · 11:00–20:00" or "Regular 12:00 - 21:00  11:00 - 20:00"
+      if (!/(am|pm|nn)\b/i.test(s)) {
+        const tarkieMatch = s.match(/(\d{2}:\d{2})\s*[-–—]\s*(\d{2}:\d{2})/);
+        if (tarkieMatch) {
+          const code = `${tarkieMatch[1]} - ${tarkieMatch[2]}`;
+          return state.overrides[code] || code;
+        }
+      }
+
+      // Standard supervisor format: "10:00 am to 7:00 pm", "9:00AM-6:00PM", etc.
       const normalized = s
         .replace(/\s+to\s+/gi, '-')
         .replace(/[–—]/g, '-');
@@ -580,7 +596,6 @@
       const parts = normalized.split('-').map(p => p.trim()).filter(Boolean);
       if (parts.length === 2) {
         let [p1, p2] = parts;
-        // If start time has no am/pm but end time does, infer am/pm for start
         if (!/(am|pm|nn)$/i.test(p1) && /(am|pm|nn)$/i.test(p2)) {
           const h1 = parseInt(p1.split(':')[0], 10);
           p1 += (h1 === 12 ? 'pm' : 'am');
@@ -610,13 +625,11 @@
       const wbDoc = parser.parseFromString(wbXmlText, 'application/xml');
       const relsDoc = parser.parseFromString(relsXmlText, 'application/xml');
 
-      // Map relationship ID -> target path
       const ridToTarget = {};
       relsDoc.querySelectorAll('Relationship').forEach(rel => {
         ridToTarget[rel.getAttribute('Id')] = rel.getAttribute('Target');
       });
 
-      // Parse sharedStrings.xml if present
       const sharedStrings = [];
       const ssFile = zip.file('xl/sharedStrings.xml');
       if (ssFile) {
@@ -633,9 +646,10 @@
         }
       }
 
-      // Iterate all sheets
       const sheets = [];
+      let detectedYear = 2026;
       const sheetNodes = wbDoc.getElementsByTagName('sheet');
+
       for (let i = 0; i < sheetNodes.length; i++) {
         const sNode = sheetNodes[i];
         const name = sNode.getAttribute('name');
@@ -702,27 +716,28 @@
             const entry = { rowNum: rNum, vals: rowVals, isHidden };
             allRows.push(entry);
             if (!isHidden) visRows.push(entry);
+
+            // Auto-detect period year from Tarkie "Export Info" sheet if present
+            if (name.toLowerCase() === 'export info' && rowVals[1] && /period_start|period_end/i.test(rowVals[1])) {
+              const ym = String(rowVals[2] || '').match(/\b(202\d)\b/);
+              if (ym) detectedYear = parseInt(ym[1], 10);
+            }
           }
         }
 
-        // Count how many date headers this sheet has
-        const dateHeaderCount = Object.values(headers).filter(v => parseHeaderDate(v) !== null).length;
-
-        sheets.push({
-          name,
-          headers,
-          allRows,
-          visRows,
-          dateHeaderCount,
-        });
+        sheets.push({ name, headers, allRows, visRows, dateHeaderCount: 0 });
       }
 
-      return sheets;
+      // Compute dateHeaderCount using the detected year
+      for (const s of sheets) {
+        s.dateHeaderCount = Object.values(s.headers).filter(v => parseHeaderDate(v, detectedYear) !== null).length;
+      }
+
+      return { sheets, defaultYear: detectedYear };
     }
 
     function autoSelectBestSheet(sheets) {
       if (!sheets.length) return '';
-      // Score sheets: must have date headers + visible rows; prefer known schedule sheet names
       let best = sheets[0].name;
       let bestScore = -1;
 
@@ -730,8 +745,8 @@
         if (s.dateHeaderCount === 0) continue;
         let score = s.visRows.length > 0 ? 100 : 10;
         if (PREFERRED_SHEETS.includes(s.name.toUpperCase())) score += 50;
-        // Prefer filtered sheets (where visRows < allRows and visRows > 0)
-        if (s.visRows.length > 0 && s.visRows.length < s.allRows.length) score += 40;
+        // Strongly prefer filtered sheets (where visRows < allRows and visRows > 0)
+        if (s.visRows.length > 0 && s.visRows.length < s.allRows.length) score += 60;
         if (score > bestScore) {
           bestScore = score;
           best = s.name;
@@ -793,9 +808,9 @@
 
       const importRows = [];
       const skippedRows = [];
-      const expectedByEmp = {};      // empId -> { 'YYYY-MM-DD': shiftOrRest }
-      const empDatesMap = {};        // empId -> [utcDate, ...]
-      const seenEmpSources = {};     // empId -> sourceFileName
+      const expectedByEmp = {};
+      const empDatesMap = {};
+      const seenEmpSources = {};
       const duplicateIds = new Set();
       let globalMinDate = null;
       let globalMaxDate = null;
@@ -804,16 +819,18 @@
         const sheet = fileObj.sheets.find(s => s.name === fileObj.selectedSheet);
         if (!sheet) continue;
 
+        const defaultYear = fileObj.defaultYear || 2026;
+
         // Detect date columns in Row 1
         const rawDateCols = [];
         for (const [ciStr, hv] of Object.entries(sheet.headers)) {
-          const dt = parseHeaderDate(hv);
+          const dt = parseHeaderDate(hv, defaultYear);
           if (dt) rawDateCols.push({ ci: parseInt(ciStr, 10), dt });
         }
 
         if (rawDateCols.length === 0) continue;
 
-        // Determine dominant year to filter out dragged future-year remarks columns (e.g., 2027/2028)
+        // Filter out dragged future-year remarks columns (e.g. 2027/2028)
         const yearCounts = {};
         for (const { dt } of rawDateCols) {
           const y = dt.getUTCFullYear();
@@ -829,18 +846,32 @@
 
         const rowsToProcess = state.respectFilters ? sheet.visRows : sheet.allRows;
 
-        // Detect name & remarks columns if present
+        // Dynamically detect ID, Name/Person, Default Shift, and Remarks columns
+        let idColIdx = 1;
         let nameColIdx = 2;
+        let defaultShiftColIdx = null;
         let remarksColIdx = null;
+
         for (const [ciStr, hv] of Object.entries(sheet.headers)) {
+          const ci = parseInt(ciStr, 10);
           const up = hv.toUpperCase();
-          if (up.includes('NAME') && !up.includes('SUPERVISOR')) nameColIdx = parseInt(ciStr, 10);
-          if (up.includes('REMARK') || up.includes('STATUS')) remarksColIdx = parseInt(ciStr, 10);
+          if (/COMPANY\s*ID|EMPLOYEE\s*(NO|NUMBER|ID)|EMP\s*ID/.test(up)) {
+            idColIdx = ci;
+          }
+          if ((up.includes('NAME') && !up.includes('SUPERVISOR')) || up === 'PERSON') {
+            nameColIdx = ci;
+          }
+          if (up.includes('DEFAULT SHIFT')) {
+            defaultShiftColIdx = ci;
+          }
+          if (up.includes('REMARK') || up.includes('STATUS')) {
+            remarksColIdx = ci;
+          }
         }
 
         for (const rowObj of rowsToProcess) {
           const rv = rowObj.vals;
-          const rawId = rv[1];
+          const rawId = rv[idColIdx];
           if (!rawId) continue;
 
           const empId = rawId.trim().toUpperCase();
@@ -854,11 +885,15 @@
 
           const firstIdx = rawParsed.findIndex(x => x.parsed !== null);
           if (firstIdx === -1) {
+            const isResigned =
+              (defaultShiftColIdx && /RESIGNED/i.test(rv[defaultShiftColIdx] || '')) ||
+              dateCols.some(({ ci }) => /RESIGNED/i.test(rv[ci] || ''));
+
             skippedRows.push({
               empId,
               name: empName,
               source: `${fileObj.name} (${sheet.name})`,
-              reason: remarks || 'No schedule data in date columns',
+              reason: remarks || (isResigned ? 'RESIGNED' : 'No schedule data in date columns'),
             });
             continue;
           }
@@ -875,7 +910,6 @@
             shift: parsed || 'REST',
           }));
 
-          // Track global date bounds
           for (const r of records) {
             if (!globalMinDate || r.date < globalMinDate) globalMinDate = r.date;
             if (!globalMaxDate || r.date > globalMaxDate) globalMaxDate = r.date;
@@ -939,7 +973,6 @@
         }
       }
 
-      // Shift Summary
       const shiftSummary = {};
       for (const row of importRows) {
         const code = row['shift_time_code*'];
@@ -1001,7 +1034,6 @@
         el.rawFilesList.appendChild(card);
       }
 
-      // Bind dynamic listeners
       el.rawFilesList.querySelectorAll('.sheet-select').forEach(sel => {
         sel.addEventListener('change', (e) => {
           const f = state.rawFiles.find(x => x.id === e.target.dataset.fileId);
@@ -1056,7 +1088,6 @@
 
       el.resultsSection.classList.remove('hidden');
 
-      // KPIs
       el.kpiEmployees.textContent = r.activeEmployees.toLocaleString();
       el.kpiDateRange.textContent = r.minDate && r.maxDate ? `${r.minDate} to ${r.maxDate}` : '—';
       el.kpiRows.textContent = r.importRows.length.toLocaleString();
@@ -1064,7 +1095,6 @@
       el.kpiSkipped.textContent = r.skippedRows.length.toLocaleString();
       el.tabSkippedCount.textContent = r.skippedRows.length;
 
-      // Verification Badge
       if (r.verification.passed) {
         el.kpiVerifyBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200';
         el.kpiVerifyBadge.textContent = '100% Verified';
@@ -1077,7 +1107,6 @@
         el.kpiVerifyDetail.textContent = `${r.verification.overlaps} overlaps · ${r.verification.mismatches} mismatches`;
       }
 
-      // Banners for duplicates or verification errors
       el.alertBannerContainer.innerHTML = '';
       if (r.verification.duplicates.length > 0) {
         const div = document.createElement('div');
@@ -1091,7 +1120,6 @@
         el.alertBannerContainer.appendChild(div);
       }
 
-      // Update default export filename
       if (state.template) {
         el.exportFileName.value = `Populated_${state.template.name}`;
         el.exportBtnLabel.textContent = 'Export into Template (.xlsx)';
@@ -1107,7 +1135,6 @@
       if (!r) return;
       const q = state.searchQuery.trim().toLowerCase();
 
-      // 1. Import Preview Table
       const filteredRows = q
         ? r.importRows.filter(row =>
             row['employee_number*'].toLowerCase().includes(q) ||
@@ -1136,7 +1163,6 @@
         `).join('');
       }
 
-      // 2. Skipped Rows Table
       if (r.skippedRows.length === 0) {
         el.skippedTableBody.innerHTML = `<tr><td colspan="4" class="py-10 text-center text-slate-400 text-sm">No skipped employees. All visible rows had schedule data.</td></tr>`;
       } else {
@@ -1154,7 +1180,6 @@
         `).join('');
       }
 
-      // 3. Shift Summary Grid
       const sortedShifts = Object.entries(r.shiftSummary).sort((a, b) => b[1] - a[1]);
       el.shiftSummaryGrid.innerHTML = sortedShifts.map(([code, count]) => `
         <div class="p-3.5 rounded-xl bg-lavender-50/60 border border-lavender-border flex items-center justify-between">
@@ -1182,16 +1207,13 @@
         let ws;
 
         if (state.template) {
-          // Load user's provided template, preserving Reference and all other sheets
           await wb.xlsx.load(state.template.arrayBuffer);
           ws = wb.getWorksheet(state.template.targetSheet) || wb.worksheets[0];
 
-          // Clear existing data rows below row 1 while preserving row 1 headers & styles
           if (ws.rowCount > 1) {
             ws.spliceRows(2, ws.rowCount - 1);
           }
 
-          // Write converted rows starting at row 2
           state.results.importRows.forEach((row, idx) => {
             const r = ws.getRow(idx + 2);
             r.getCell(1).value = row['employee_number*'];
@@ -1203,7 +1225,6 @@
             r.commit();
           });
         } else {
-          // Generate a clean, styled standalone workbook
           ws = wb.addWorksheet('Data');
           ws.columns = [
             { header: 'employee_number*', key: 'employee_number*', width: 20 },
@@ -1214,7 +1235,6 @@
             { header: 'default_work_type', key: 'default_work_type', width: 20 },
           ];
 
-          // Style Header Row
           const headerRow = ws.getRow(1);
           headerRow.height = 24;
           headerRow.eachCell(cell => {
@@ -1223,7 +1243,6 @@
             cell.alignment = { vertical: 'middle', horizontal: 'left' };
           });
 
-          // Add Data Rows
           state.results.importRows.forEach((row, idx) => {
             const added = ws.addRow({
               'employee_number*': row['employee_number*'],
@@ -1288,7 +1307,7 @@
       for (const file of files) {
         try {
           const arrayBuffer = await file.arrayBuffer();
-          const sheets = await parseRawXlsxWithJSZip(arrayBuffer);
+          const { sheets, defaultYear } = await parseRawXlsxWithJSZip(arrayBuffer);
           if (sheets.length === 0) {
             showToast(`No readable sheets found in ${file.name}`, 'warning');
             continue;
@@ -1296,6 +1315,7 @@
           state.rawFiles.push({
             id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
             name: file.name,
+            defaultYear,
             sheets,
             selectedSheet: autoSelectBestSheet(sheets),
           });
@@ -1349,7 +1369,6 @@
     // --- DEMO DATA LOADER ---
     function loadDemoData() {
       const headers = { 1: 'Employee ID', 2: 'Employee Name', 3: 'Remarks' };
-      // Generate Dec 1 - Dec 14, 2026 headers
       for (let d = 1; d <= 14; d++) {
         headers[d + 3] = `December ${d}, 2026`;
       }
@@ -1364,28 +1383,25 @@
       };
 
       const demoRows = [
-        // Standard 10-7 with Sunday rest days
         makeRow('ami016863', 'Juan Dela Cruz', '', [
           '10:00 am to 7:00 pm', '10:00 am to 7:00 pm', '10:00 am to 7:00 pm', '10:00 am to 7:00 pm', '10:00 am to 7:00 pm', 'REST DAY', '10:00 am to 7:00 pm',
           '10:00 am to 7:00 pm', '10:00 am to 7:00 pm', '10:00 am to 7:00 pm', '10:00 am to 7:00 pm', '10:00 am to 7:00 pm', 'REST DAY', '10:00 am to 7:00 pm',
         ]),
-        // Mid-period shift change + AM/PM typo test (12:00 am to 9:00 pm -> 12:00 - 21:00)
         makeRow('AMI025580', 'Maria Santos', '', [
           '11:00 am to 8:00 pm', '11:00 am to 8:00 pm', 'REST DAY', '11:00 am to 8:00 pm', '11:00 am to 8:00 pm', '11:00 am to 8:00 pm', '11:00 am to 8:00 pm',
           '12:00 am to 9:00 pm', '12:00 pm to 9:00 pm', 'REST DAY', '12:00 pm to 9:00 pm', '12:00 pm to 9:00 pm', '12:00 pm to 9:00 pm', '12:00 pm to 9:00 pm',
         ]),
-        // Reference override test (8:30 am to 5:30 pm -> 08:30 - 05:30)
         makeRow('Tempsec2055', 'Carlo Reyes', '', [
           '8:30 am to 5:30 pm', '8:30 am to 5:30 pm', '8:30 am to 5:30 pm', '8:30 am to 5:30 pm', '8:30 am to 5:30 pm', 'RESTDAY', 'RESTDAY',
           '8:30 am to 5:30 pm', '8:30 am to 5:30 pm', '8:30 am to 5:30 pm', '8:30 am to 5:30 pm', '8:30 am to 5:30 pm', 'RESTDAY', 'RESTDAY',
         ]),
-        // Resigned employee (should be skipped)
         makeRow('AMI105404', 'Alex Mendoza', 'Resigned Nov 2026', []),
       ];
 
       state.rawFiles = [{
         id: 'demo_file',
         name: 'DEMO_SGMA_Cluster_06_Dec2026.xlsx',
+        defaultYear: 2026,
         sheets: [{
           name: 'SGMA',
           headers,
@@ -1460,7 +1476,6 @@
       showToast(`Added override: ${from} → ${to}`, 'success');
     });
 
-    // Tabs
     document.querySelectorAll('.tab-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         state.activeTab = btn.dataset.tab;
@@ -1493,7 +1508,6 @@
       runConversion();
     });
 
-    // Initialize
     renderOverrides();
   </script>
 </body>
