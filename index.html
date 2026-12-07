@@ -564,9 +564,9 @@
       if (!s) return null;
 
       const up = s.toUpperCase();
-      if (up === 'NAN' || up === 'NOD' || up === '-' || up === 'N/A' || up.includes('RESIGNED')) {
-        return null;
-      }
+      if (up === 'NAN' || up === 'NOD' || up === '-' || up === 'N/A' || up.includes('RESIGNED') || up.includes('UNASSIGNED')) {
+  return null;
+}
       if (
         up.includes('REST') ||
         up === 'DAY OFF' ||
