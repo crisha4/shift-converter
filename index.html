@@ -565,10 +565,11 @@
 
       const up = s.toUpperCase();
       if (up === 'NAN' || up === 'NOD' || up === '-' || up === 'N/A' || up.includes('RESIGNED') || up.includes('UNASSIGNED')) {
-  return null;
-}
+        return null;
+        }
       if (
         up.includes('REST') ||
+        up === 'RD' ||
         up === 'DAY OFF' ||
         up === 'OFF' ||
         up === 'HOLIDAY' ||
